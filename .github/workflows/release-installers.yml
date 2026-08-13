@@ -1,0 +1,124 @@
+name: Release installers
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  APP_VERSION: 0.1.${{ github.run_number }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m py_compile scan_processes.py
+      - run: python scan_processes.py --help
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt pyinstaller
+      - run: pyinstaller --clean --onefile --name scan-processes scan_processes.py
+      - run: .\dist\scan-processes.exe --help
+      - run: choco install innosetup --no-progress -y
+      - name: Build installer
+        shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
+            "/DAppVersion=$env:APP_VERSION" packaging\windows\scan-processes.iss
+      - uses: actions/upload-artifact@v7
+        with:
+          name: scan-processes-windows
+          path: artifacts/scan-processes-${{ env.APP_VERSION }}-windows-x64-setup.exe
+          if-no-files-found: error
+
+  macos:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: x64
+          - runner: macos-15
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt pyinstaller
+      - run: pyinstaller --clean --onefile --name scan-processes scan_processes.py
+      - run: ./dist/scan-processes --help
+      - name: Build pkg
+        run: |
+          mkdir -p package-root/usr/local/bin package-root/usr/local/share/scan-processes artifacts
+          install -m 755 dist/scan-processes package-root/usr/local/bin/scan-processes
+          install -m 644 config.json package-root/usr/local/share/scan-processes/config.json
+          pkgbuild --root package-root --identifier com.yourfoxprodeveloper.scan-processes --version "$APP_VERSION" "artifacts/scan-processes-${APP_VERSION}-macos-${{ matrix.arch }}.pkg"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: scan-processes-macos-${{ matrix.arch }}
+          path: artifacts/*.pkg
+          if-no-files-found: error
+
+  linux:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt pyinstaller
+      - run: pyinstaller --clean --onefile --name scan-processes scan_processes.py
+      - run: ./dist/scan-processes --help
+      - name: Build deb and rpm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ruby-dev rpm
+          sudo gem install --no-document fpm
+          mkdir -p package-root/usr/bin package-root/etc/scan-processes artifacts
+          install -m 755 dist/scan-processes package-root/usr/bin/scan-processes
+          install -m 644 config.json package-root/etc/scan-processes/config.json
+          fpm -s dir -t deb -n scan-processes -v "$APP_VERSION" -C package-root -p "artifacts/scan-processes_${APP_VERSION}_amd64.deb" .
+          fpm -s dir -t rpm -n scan-processes -v "$APP_VERSION" -C package-root -p "artifacts/scan-processes-${APP_VERSION}-1.x86_64.rpm" .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: scan-processes-linux
+          path: artifacts/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          pattern: scan-processes-*
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" release-assets/* --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
