@@ -11,6 +11,7 @@ import argparse
 import json
 import logging
 import csv
+from contextlib import closing
 
 # Platform-specific imports
 if platform.system() == 'Windows':
@@ -211,22 +212,18 @@ def display_statistics():
 def export_to_csv(db_path, output_file):
     """Export database contents to CSV file."""
     try:
-        conn = sqlite3.connect(db_path)
-        cursor = conn.cursor()
-
-        cursor.execute("SELECT * FROM process_events")
-        rows = cursor.fetchall()
-
-        # Get column names
-        cursor.execute("PRAGMA table_info(process_events)")
-        columns = [col[1] for col in cursor.fetchall()]
+        with closing(sqlite3.connect(db_path)) as export_connection:
+            export_cursor = export_connection.cursor()
+            export_cursor.execute("SELECT * FROM process_events")
+            rows = export_cursor.fetchall()
+            export_cursor.execute("PRAGMA table_info(process_events)")
+            columns = [col[1] for col in export_cursor.fetchall()]
 
         with open(output_file, 'w', newline='', encoding='utf-8') as f:
             writer = csv.writer(f)
             writer.writerow(columns)
             writer.writerows(rows)
 
-        conn.close()
         print(f"Exported {len(rows)} records to {output_file}")
         return True
     except Exception as e:
@@ -237,15 +234,12 @@ def export_to_csv(db_path, output_file):
 def export_to_json(db_path, output_file):
     """Export database contents to JSON file."""
     try:
-        conn = sqlite3.connect(db_path)
-        cursor = conn.cursor()
-
-        cursor.execute("SELECT * FROM process_events")
-        rows = cursor.fetchall()
-
-        # Get column names
-        cursor.execute("PRAGMA table_info(process_events)")
-        columns = [col[1] for col in cursor.fetchall()]
+        with closing(sqlite3.connect(db_path)) as export_connection:
+            export_cursor = export_connection.cursor()
+            export_cursor.execute("SELECT * FROM process_events")
+            rows = export_cursor.fetchall()
+            export_cursor.execute("PRAGMA table_info(process_events)")
+            columns = [col[1] for col in export_cursor.fetchall()]
 
         # Convert to list of dictionaries
         records = [dict(zip(columns, row)) for row in rows]
@@ -253,7 +247,6 @@ def export_to_json(db_path, output_file):
         with open(output_file, 'w', encoding='utf-8') as f:
             json.dump(records, f, indent=2)
 
-        conn.close()
         print(f"Exported {len(records)} records to {output_file}")
         return True
     except Exception as e:
